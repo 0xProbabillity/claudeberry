@@ -84,7 +84,7 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
     private final Command rejectKey = new Command("Reject", Command.CANCEL, 2);
 
     // The terminal
-    private final Command control = new Command("Ctrl", Command.SCREEN, 1);
+    private final Command control = new Command("Ctrl + next key", Command.SCREEN, 1);
     private final Command escape = new Command("Esc", Command.SCREEN, 2);
     private final Command pageUp = new Command("Page up", Command.SCREEN, 3);
     private final Command pageDown = new Command("Page down", Command.SCREEN, 4);
@@ -92,7 +92,7 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
     private final Command fullScreen = new Command("Full screen", Command.SCREEN, 6);
     private final Command reconnect = new Command("Reconnect", Command.SCREEN, 7);
     private final Command disconnect = new Command("Disconnect", Command.STOP, 8);
-    private final Command quickKeys = new Command("Quick keys", Command.SCREEN, 0);
+    private final Command quickKeys = new Command("Quick actions", Command.SCREEN, 0);
     private final Command fontBigger = new Command("Font +", Command.SCREEN, 2);
     private final Command fontSmaller = new Command("Font -", Command.SCREEN, 3);
 
@@ -146,6 +146,12 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
     private Profile pendingProfile;
 
     private TerminalCanvas canvas;
+
+    /** When Back was last pressed with nothing left to close, for "again to disconnect". */
+    private long lastBack;
+
+    /** How soon a second Back has to follow to disconnect. */
+    private static final int BACK_AGAIN_MS = 3000;
     private Keyboard keyboard;
     private VT320 terminal;
     private Profile current;
@@ -155,6 +161,14 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
     private final RecordStoreProfiles store = new RecordStoreProfiles();
     private final RecordStoreSettings settingsStore = new RecordStoreSettings();
     private Settings settings = Settings.defaults();
+
+    // Settings > Key shortcuts: the list, and the screen waiting for a key
+    private final RecordStoreShortcuts shortcutStore = new RecordStoreShortcuts();
+    private Shortcuts shortcuts = Shortcuts.defaults();
+    private ListScreen shortcutsScreen;
+    private KeyCaptureScreen captureScreen;
+    private final Command clearShortcut = new Command("Clear", Command.SCREEN, 1);
+    private final Command resetShortcuts = new Command("Defaults", Command.SCREEN, 2);
     private String badge = "";
     private final VoiceRecorder recorder = new VoiceRecorder();
     private String[] voiceLanguages = Settings.VOICE_LANGUAGES;
@@ -210,6 +224,8 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
             }
         });
         connections.setHint("Menu for New, Edit, Delete, Settings");
+        // Defaults differ with and without a touch screen (the key bar)
+        Settings.setTouchScreen(connections.hasPointerEvents());
         connections.addCommand(connect);
         connections.addCommand(newConnection);
         connections.addCommand(edit);
@@ -221,6 +237,11 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
             settings = settingsStore.load();
         } catch (IOException e) {
             settings = Settings.defaults();
+        }
+        try {
+            shortcuts = shortcutStore.load();
+        } catch (IOException e) {
+            shortcuts = Shortcuts.defaults();
         }
         connections.setCommandListener(this);
 
@@ -323,13 +344,17 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
             }
             if (command == about) {
                 Profile first = profiles.length > 0 ? profiles[0] : null;
-                display.setCurrent(new AboutScreen(version(), badge,
+                AboutScreen aboutScreen = new AboutScreen(version(), badge,
                     first == null ? "" : first.where(settings.showAddress()),
                     new AboutScreen.Listener() {
                         public void closed() {
                             display.setCurrent(connections);
                         }
-                    }));
+                    });
+                // Without a Back command the phone's Back key falls to Quit
+                aboutScreen.addCommand(back);
+                aboutScreen.setCommandListener(this);
+                display.setCurrent(aboutScreen);
                 return;
             }
             if (command == delete) {
@@ -353,6 +378,14 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
         }
         if (command == save) {
             saveEditor();
+            return;
+        }
+        if (command == back && from == canvas) {
+            sessionBack();
+            return;
+        }
+        if (from == shortcutsScreen || from == captureScreen) {
+            shortcutCommand(command, from);
             return;
         }
         if (command == back && from == settingsScreen) {
@@ -403,7 +436,7 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
         // commands are in the menu from the moment the screen appears.
         if (command == control) {
             if (keyboard != null) {
-                keyboard.toggleControl();
+                keyboard.armControl();
                 canvas.repaint();
             }
             return;
@@ -454,6 +487,26 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
         if (current != null) {
             start(current);
         }
+    }
+
+    /**
+     * The Back key in a session backs out one step at a time (see
+     * TerminalCanvas.back); with nothing left to close, a second press within
+     * a few seconds disconnects. tmux keeps the session on the server.
+     */
+    private void sessionBack() {
+        if (canvas.back()) {
+            lastBack = 0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastBack < BACK_AGAIN_MS) {
+            lastBack = 0;
+            disconnectSession();
+            return;
+        }
+        lastBack = now;
+        canvas.flash("Back again to disconnect (tmux keeps running)", BACK_AGAIN_MS);
     }
 
     private void disconnectSession() {
@@ -975,26 +1028,22 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
         canvas.setSmoothScroll(settings.smoothScroll());
         canvas.setKeyBar(settings.keyBar());
         canvas.setBadge(badge);
+        canvas.setShortcuts(shortcuts);
         canvas.setListener(new TerminalCanvas.Listener() {
             public void action(int code) {
                 sessionAction(code);
             }
         });
-        // First in the menu: everything the keyboard lacks, one press away.
+        // A lean menu: Esc, Ctrl, paging, fonts, tmux and reconnect are all in
+        // the quick actions panel, so not repeated here; Disconnect stays
         canvas.addCommand(quickKeys);
-        canvas.addCommand(control);
-        canvas.addCommand(fontBigger);
-        canvas.addCommand(fontSmaller);
-        canvas.addCommand(escape);
-        canvas.addCommand(pageUp);
-        canvas.addCommand(pageDown);
-        canvas.addCommand(keys);
         canvas.addCommand(fullScreen);
-        canvas.addCommand(reconnect);
+        canvas.addCommand(keys);
         canvas.addCommand(disconnect);
-        // Quit belongs on this screen too. Reaching it only from the list means
-        // a session that will not disconnect cleanly is one you cannot leave.
-        canvas.addCommand(quit);
+        // Back steps out of the panel, Ctrl, scrollback and the bar highlight,
+        // then disconnects. Quit is left to the list: given an EXIT command
+        // here, the phone's Back key quit the whole app.
+        canvas.addCommand(back);
         canvas.setCommandListener(this);
         canvas.setStatus("connecting to " + profile.shownHost(settings.showAddress()) + "...");
         display.setCurrent(canvas);
@@ -1365,7 +1414,7 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
 
     private static final String[] SETTING_ROWS = {
         "Theme", "Text colour", "Background", "Font size", "Terminal type",
-        "Smooth scroll", "Key bar", "Session", "Voice language", "Server address" };
+        "Smooth scroll", "Key bar", "Session", "Voice language", "Server address", "Key shortcuts" };
 
     private void showSettings() {
         if (settingsScreen == null) {
@@ -1397,13 +1446,18 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
             settings.keyBar() ? "On" : "Off",
             settings.tmux() ? "tmux (reconnects to the same one)" : "Plain shell",
             Settings.voiceName(settings.voiceLanguage(voiceLanguages)),
-            settings.showAddress() ? "Shown" : "Hidden, name only"
+            settings.showAddress() ? "Shown" : "Hidden, name only",
+            shortcuts.count() + " set: click to change"
         };
         settingsScreen.setRows(SETTING_ROWS, details);
     }
 
     /** Steps a row to its next value, wrapping, and saves at once. */
     private void cycleSetting(int index) {
+        if (index == 10) {
+            showShortcuts();
+            return;
+        }
         if (index == 0) {
             settings = settings.withTheme((settings.themeIndex() + 1) % Theme.ALL.length);
         } else if (index == 1) {
@@ -1443,6 +1497,86 @@ public final class BerrysshMIDlet extends MIDlet implements CommandListener {
             show("Could not save settings: " + e.getMessage(), AlertType.ERROR, settingsScreen);
         }
         refreshSettings();
+    }
+
+    /** Settings > Key shortcuts: every action, and the key bound to it. */
+    private void showShortcuts() {
+        if (shortcutsScreen == null) {
+            shortcutsScreen = new ListScreen("Key shortcuts", new ListScreen.Listener() {
+                public void selected(int index) {
+                    captureShortcut(index);
+                }
+            });
+            shortcutsScreen.setHint("Click to set a key; Menu to clear");
+            shortcutsScreen.addCommand(clearShortcut);
+            shortcutsScreen.addCommand(resetShortcuts);
+            shortcutsScreen.addCommand(back);
+            shortcutsScreen.setCommandListener(this);
+        }
+        refreshShortcuts();
+        display.setCurrent(shortcutsScreen);
+    }
+
+    private void refreshShortcuts() {
+        String[] names = new String[Shortcuts.ACTIONS.length];
+        String[] keysNamed = new String[Shortcuts.ACTIONS.length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = Shortcuts.ACTIONS[i].label;
+            keysNamed[i] = Shortcuts.keyName(shortcuts.keyFor(i));
+        }
+        shortcutsScreen.setRows(names, keysNamed);
+    }
+
+    // Waits for the key to bind to an action; keys that type or move are refused
+    private void captureShortcut(final int action) {
+        captureScreen = new KeyCaptureScreen(Shortcuts.ACTIONS[action].label,
+            new KeyCaptureScreen.Listener() {
+                public void pressed(int keyCode, int gameAction) {
+                    int code = Shortcuts.codeFor(keyCode, gameAction);
+                    if (code == 0) {
+                        captureScreen.setNote("That key types or moves (" + keyCode + "); try another");
+                        return;
+                    }
+                    shortcuts.bind(action, code);
+                    saveShortcuts();
+                    showShortcuts();
+                }
+            });
+        captureScreen.addCommand(back);
+        captureScreen.setCommandListener(this);
+        display.setCurrent(captureScreen);
+    }
+
+    // Back, Clear and Defaults on the shortcut screens
+    private void shortcutCommand(Command command, Displayable from) {
+        if (command == back) {
+            if (from == captureScreen) {
+                showShortcuts();
+            }
+            else {
+                showSettings();
+            }
+            return;
+        }
+        if (command == clearShortcut) {
+            shortcuts.clear(shortcutsScreen.selectedIndex());
+        }
+        else if (command == resetShortcuts) {
+            shortcuts.reset();
+        }
+        else {
+            return;
+        }
+        saveShortcuts();
+        refreshShortcuts();
+    }
+
+    private void saveShortcuts() {
+        try {
+            shortcutStore.save(shortcuts);
+        } catch (IOException e) {
+            show("Could not save shortcuts: " + e.getMessage(), AlertType.ERROR, shortcutsScreen);
+        }
     }
 
     private void resizeTerminal() {

@@ -56,7 +56,7 @@ phone all day", with Claude Code as the yardstick:
 | **Sessions** | A plain shell; a dropped link loses it | Every connection lands in the same `tmux` session. Lose signal, reconnect, and Claude is still where you left it |
 | **Colour** | 16 colours, `vt320` | 16, 256 and true colour, dim and underline; `xterm-256color`, so Claude Code and modern TUIs look right |
 | **Claude Code glyphs** | Missing | `● ⎿ ❯ ✻ ⏵`, box drawing and block elements drawn pixel-exact; Cyrillic too |
-| **Keys an agent needs** | Esc, Ctrl and Tab in menus | A key bar (Esc, Tab, Ctrl, arrows, Enter, Mic) and a quick panel where every cell answers to one letter: Shift+Tab, Ctrl+C, Ctrl+R, PgUp… |
+| **Keys an agent needs** | Esc, Ctrl and Tab in menus | A key bar (Esc, Tab, Ctrl, arrows, Enter, Mic) and a quick panel where every cell answers to one letter: Shift+Tab, Ctrl + any key, tmux actions, PgUp… |
 | **Typing symbols** | The SYM screen only works in text fields | A symbols page with every ASCII symbol, one tap each |
 | **Voice** | None | Speak a prompt; Whisper on *your* server turns it into text at the prompt (English) |
 | **Touch** | Lists only | Taps reach programs as mouse clicks, swipes as the scroll wheel |

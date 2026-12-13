@@ -49,13 +49,13 @@ tries direct TCP over Wi-Fi, then direct TCP over any interface, then the phone'
 | `Permission denied (publickey)` / authentication failed | The phone's public key is not in `~/.ssh/authorized_keys` of that user, or the key in the preset is not the one you copied there. Check with `ssh -i ~/.ssh/id_ed25519_phone you@your-server` from the computer |
 | `… must be Ed25519 and have no passphrase` (from `make_preset.sh`) | Make a new key: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519_phone` |
 | No common algorithm / key exchange failed | The server's `sshd_config` removed `curve25519-sha256`, `ssh-ed25519` or `chacha20-poly1305@openssh.com`; see [server setup](server-setup.md#2-check-sshd) |
-| It connects but stops responding after the phone slept or changed networks | **Menu → Reconnect** (or panel → `O`). tmux kept everything |
+| It connects but stops responding after the phone slept or changed networks | Panel → `O` (Reconnect). tmux kept everything |
 
 ## In a session
 
 | You see | Do |
 | --- | --- |
-| Garbled characters, a half-drawn screen | Ctrl+L: panel → `W`. In Claude Code you can also resize with `Font +` / `Font −`, which forces a redraw |
+| Garbled characters, a half-drawn screen | Ctrl+L: panel → `X`, then `l`. In Claude Code you can also resize with `Font +` / `Font −`, which forces a redraw |
 | Only 16 colours in Claude Code | **Settings → Terminal type** must be `xterm-256color`. Inside tmux the app sets `screen-256color`; if you have your own `~/.tmux.conf`, do not override `default-terminal` with a plain `screen` |
 | Esc takes half a second | Your `~/.tmux.conf` sets a long `escape-time`; set `set -s escape-time 10` |
 | A plain shell instead of tmux, and the session is gone after a reconnect | tmux is not installed on the server, so the app fell back to your login shell. `sudo apt install tmux` |
