@@ -102,6 +102,20 @@ exec /opt/berryssh-voice/venv/bin/python /opt/berryssh-voice/transcribe.py "$@"
 
 and stop the warm model so the next request loads the new one: `pkill -f 'transcribe.py --serve'`.
 
+### Moonshine instead of Whisper
+
+[Moonshine v2](https://github.com/moonshine-ai/moonshine) (English only, MIT) is a second engine. Its `medium`
+model is about the size of Whisper `small` and, on a 4-core CPU, transcribes an 8-second phrase in about 1.7 s once
+loaded. Install with the engine set:
+
+```sh
+sudo env "PATH=$PATH" BERRYSSH_STT_ENGINE=moonshine bash /tmp/install.sh
+```
+
+The wrapper then exports `BERRYSSH_STT_ENGINE=moonshine`; `BERRYSSH_MOONSHINE_MODEL` picks `tiny-streaming`,
+`base-streaming`, `small-streaming` or `medium-streaming` (the default). The model downloads into
+`~/.cache/moonshine_voice` on first use. Other languages are not available with Moonshine.
+
 ## How it works
 
 1. The phone records with the standard Java ME media API (MMAPI), trying the formats the phone says it supports

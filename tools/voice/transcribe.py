@@ -22,6 +22,7 @@ starts a small server that keeps it in memory, and later requests go to it. The
 server leaves after IDLE_SECONDS without a request, and the memory with it.
 """
 
+import fcntl
 import json
 import os
 import socket
@@ -32,7 +33,12 @@ import sys
 import tempfile
 import time
 
+# The speech-to-text engine: "whisper" (faster-whisper) or "moonshine"
+# (Moonshine v2, English only). Each has its own model setting.
+ENGINE = os.environ.get("BERRYSSH_STT_ENGINE", "whisper")
 MODEL = os.environ.get("BERRYSSH_WHISPER_MODEL", "small")
+# tiny-streaming, base-streaming, small-streaming or medium-streaming
+MOONSHINE_MODEL = os.environ.get("BERRYSSH_MOONSHINE_MODEL", "medium-streaming")
 LANGUAGES = tuple(code.strip() for code in
                   os.environ.get("BERRYSSH_LANGUAGES", "en").split(",") if code.strip())
 SOCKET = os.environ.get("BERRYSSH_VOICE_SOCKET", "/tmp/berryssh-voice.sock")
@@ -56,12 +62,36 @@ def to_wav(data, content_type, path, rate=8000):
 
 
 def load_model():
+    if ENGINE == "moonshine":
+        from moonshine_voice import Transcriber, get_model_for_language, string_to_model_arch
+        # Downloads into ~/.cache/moonshine_voice the first time; the progress
+        # callback keeps its progress bars off the phone's answer
+        path, arch = get_model_for_language("en", string_to_model_arch(MOONSHINE_MODEL),
+                                            on_progress=lambda fraction, name: None)
+        return Transcriber(model_path=path, model_arch=arch)
+    if ENGINE != "whisper":
+        raise RuntimeError("BERRYSSH_STT_ENGINE is " + ENGINE + ", not whisper or moonshine")
     from faster_whisper import WhisperModel
     return WhisperModel(MODEL, device="cpu", compute_type="int8",
                         cpu_threads=os.cpu_count() or 4)
 
 
+def transcribe_moonshine(model, data, content_type, rate):
+    """Moonshine v2: English whatever language was asked for."""
+    from moonshine_voice import load_wav_file
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = os.path.join(tmp, "speech.wav")
+        to_wav(data, content_type, wav, rate)
+        samples, sample_rate = load_wav_file(wav)
+    lines = model.transcribe_without_streaming(samples, sample_rate=sample_rate).lines
+    text = " ".join(line.text.strip() for line in lines)
+    return " ".join(text.split())
+
+
 def transcribe(model, data, content_type, language, rate=8000):
+    if ENGINE == "moonshine":
+        return transcribe_moonshine(model, data, content_type, rate)
     from faster_whisper import decode_audio
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -110,6 +140,13 @@ def read_exactly(sock, n):
 
 
 def serve():
+    # One server at a time: requests close together each start one, and every
+    # extra copy would load the model again for nothing
+    lock = open(SOCKET + ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return
     model = load_model()
     last = [time.time()]
 
@@ -132,14 +169,19 @@ def serve():
     old = os.umask(0o077)
     server = socketserver.UnixStreamServer(SOCKET, Handler)
     os.umask(old)
+    ours = os.stat(SOCKET).st_ino
     server.timeout = 30
     try:
         while time.time() - last[0] < IDLE_SECONDS:
             server.handle_request()
     finally:
         server.server_close()
-        if os.path.exists(SOCKET):
-            os.unlink(SOCKET)
+        # Only our own socket: another server may have bound the path since
+        try:
+            if os.stat(SOCKET).st_ino == ours:
+                os.unlink(SOCKET)
+        except OSError:
+            pass
 
 
 def ask_server(data, content_type, language, rate):
