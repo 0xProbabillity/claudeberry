@@ -1,6 +1,7 @@
 import berryssh.device.Keyboard;
 import berryssh.device.Keys;
 import berryssh.device.RowDiff;
+import berryssh.device.Shortcuts;
 import berryssh.terminal.BitmapFont;
 import berryssh.terminal.VT320;
 
@@ -377,9 +378,25 @@ public class TerminalTests {
             sent(Keys.hotkey(Keys.PANEL, 'k')).equals("\u001b[B"));
         checkTrue("Shift+Tab goes as one sequence", sent(Keys.hotkey(Keys.PANEL, 'a')).equals("\u001b[Z"));
         checkTrue("Esc is a lone escape", sent(Keys.hotkey(Keys.PANEL, 'e')).equals("\u001b"));
-        checkTrue("Ctrl+C is ETX", sent(Keys.hotkey(Keys.PANEL, 'c')).equals("\u0003"));
+        checkTrue("no fixed Ctrl+letter cells: C is free", Keys.hotkey(Keys.PANEL, 'c') == null);
         checkTrue("Enter on the panel is a carriage return", sent(Keys.hotkey(Keys.PANEL, '\r')).equals("\r"));
-        checkTrue("Detach is the tmux prefix and d", sent(Keys.hotkey(Keys.PANEL, 'b')).equals("\u0002d"));
+        checkTrue("B opens the tmux page", Keys.hotkey(Keys.PANEL, 'b').code == Keys.ACTION_TMUX
+            && Keys.hotkey(Keys.PANEL, 'b').keepsPanelOpen());
+        checkTrue("Detach is the tmux prefix and d", sent(Keys.hotkey(Keys.TMUX, 'd')).equals("\u0002d"));
+        checkTrue("tmux page letters are tmux's own keys",
+            sent(Keys.hotkey(Keys.TMUX, 'c')).equals("\u0002c") && sent(Keys.hotkey(Keys.TMUX, '%')).equals("\u0002%")
+                && sent(Keys.hotkey(Keys.TMUX, ')')).equals("\u0002)"));
+        checkTrue("tmux actions close the panel, Esc does not",
+            !Keys.hotkey(Keys.TMUX, 'n').keepsPanelOpen() && Keys.hotkey(Keys.PANEL, 'e').keepsPanelOpen());
+        boolean tmuxUnique = true;
+        for (int i = 0; i < Keys.TMUX.length; i++) {
+            for (int j = i + 1; j < Keys.TMUX.length; j++) {
+                if (Keys.TMUX[i].hotkey != 0 && Keys.TMUX[i].hotkey == Keys.TMUX[j].hotkey) {
+                    tmuxUnique = false;
+                }
+            }
+        }
+        checkTrue("no two tmux cells share a key", tmuxUnique && Keys.TMUX.length % Keys.TMUX_COLUMNS == 0);
         checkTrue("capital letters work as hotkeys too", Keys.hotkey(Keys.PANEL, 'K') == Keys.hotkey(Keys.PANEL, 'k'));
         checkTrue("the arrows sit on I J K L",
             Keys.hotkey(Keys.PANEL, 'i').code == VT320.VK_UP && Keys.hotkey(Keys.PANEL, 'j').code == VT320.VK_LEFT
@@ -399,7 +416,7 @@ public class TerminalTests {
             Keys.hotkey(Keys.PANEL, 'm').code == Keys.ACTION_VOICE
                 && Keys.hotkey(Keys.PANEL, 'm').kind == Keys.ACTION && !Keys.hotkey(Keys.PANEL, 'm').keepsPanelOpen());
         checkTrue("the panel is a full grid",
-            Keys.PANEL.length % Keys.PANEL_COLUMNS == 0 && Keys.PANEL.length == 25);
+            Keys.PANEL.length % Keys.PANEL_COLUMNS == 0 && Keys.PANEL.length == 20);
 
         // Ctrl armed from the panel, then a letter typed, is that control.
         Headless t = new Headless(20, 5);
@@ -407,6 +424,65 @@ public class TerminalTests {
         k.perform(Keys.hotkey(Keys.PANEL, 'x'));
         k.keyPressed('a', 0);
         checkTrue("Ctrl from the panel applies to the next letter", t.sent.toString().equals("\u0001"));
+
+        // Ctrl + next key reaches the keys with no character too
+        Headless ct = new Headless(20, 5);
+        Keyboard ck = new Keyboard(ct);
+        ck.armControl();
+        ck.perform(Keys.hotkey(Keys.PANEL, 'j'));
+        checkTrue("Ctrl then Left is xterm's Ctrl+Left", ct.sent.toString().equals("\u001b[1;5D"));
+        ck.perform(Keys.hotkey(Keys.PANEL, 'j'));
+        checkTrue("and is used up by it", ct.sent.toString().equals("\u001b[1;5D\u001b[D"));
+        ck.armControl();
+        ck.keyPressed(-99, 1); // Canvas.UP
+        checkTrue("Ctrl then the trackpad up is Ctrl+Up", ct.sent.toString().endsWith("\u001b[1;5A"));
+        ck.armControl();
+        ck.keyPressed(13, 0);
+        ck.keyPressed('c', 0);
+        checkTrue("Enter uses up an armed Ctrl", ct.sent.toString().endsWith("\rc"));
+
+        // Which keys are the trackpad click, and which might be Sym
+        int fire = 8; // Canvas.FIRE
+        checkTrue("a fire action is a click", Keyboard.isClick(-99, fire));
+        checkTrue("-8 is a click on the 9780", Keyboard.isClick(-8, 0));
+        checkTrue("Enter is never a click", !Keyboard.isClick(13, fire) && !Keyboard.isClick(10, fire));
+
+        // Key shortcuts: defaults, rebinding, which keys qualify, and storage
+        Shortcuts sc = Shortcuts.defaults();
+        checkTrue("the click opens the panel by default",
+            sc.entryFor(Shortcuts.CLICK).kind == Keys.ACTION && sc.entryFor(Shortcuts.CLICK).code == Keys.ACTION_PANEL);
+        checkTrue("Sym is Ctrl + next key by default", sc.entryFor(128).kind == Keys.CONTROL);
+        Headless vt = new Headless(20, 5);
+        Keyboard vk = new Keyboard(vt);
+        vk.perform(sc.entryFor(-150));
+        vk.perform(sc.entryFor(-151));
+        checkTrue("the volume keys send tmux's next and previous session",
+            vt.sent.toString().equals("\u0002)\u0002("));
+        sc.bind(3, -150);
+        checkTrue("binding a key moves it off its old action",
+            sc.keyFor(1) == 0 && sc.keyFor(3) == -150 && sc.entryFor(-150) == Shortcuts.ACTIONS[3]);
+        checkTrue("an unbound key is no shortcut", sc.entryFor(-999) == null && sc.entryFor(0) == null);
+        checkTrue("Sym, volume and unknown keys can be shortcuts",
+            Shortcuts.bindable(128, 0) && Shortcuts.bindable(-150, 0) && Shortcuts.bindable(-123, 0));
+        checkTrue("the click can, under one code however it arrives",
+            Shortcuts.codeFor(-8, 0) == Shortcuts.CLICK && Shortcuts.codeFor(-99, fire) == Shortcuts.CLICK);
+        checkTrue("letters, Enter, Backspace and trackpad rolls cannot",
+            !Shortcuts.bindable('a', 0) && !Shortcuts.bindable(13, 0) && !Shortcuts.bindable(8, 0)
+                && !Shortcuts.bindable(-99, 1));
+        sc.clear(0);
+        try {
+            Shortcuts back = Shortcuts.decode(sc.encode());
+            boolean same = true;
+            for (int i = 0; i < Shortcuts.ACTIONS.length; i++) {
+                same &= back.keyFor(i) == sc.keyFor(i);
+            }
+            checkTrue("shortcuts survive saving", same && back.keyFor(0) == 0 && back.count() == 3);
+        } catch (java.io.IOException e) {
+            checkTrue("shortcuts survive saving", false);
+        }
+        sc.reset();
+        checkTrue("Defaults puts the click, Sym and volume back", sc.keyFor(0) == Shortcuts.CLICK
+            && sc.keyFor(10) == 128 && sc.keyFor(1) == -150 && sc.keyFor(2) == -151 && sc.count() == 4);
         checkTrue("arming Ctrl closes the panel so the letter reaches the terminal",
             !Keys.hotkey(Keys.PANEL, 'x').keepsPanelOpen());
         checkTrue("arrows keep the panel open for the next press",

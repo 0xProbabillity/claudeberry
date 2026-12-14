@@ -33,6 +33,7 @@ public final class Keys {
     public static final int ACTION_CLOSE = 7;
     public static final int ACTION_BACK = 8;
     public static final int ACTION_VOICE = 9;
+    public static final int ACTION_TMUX = 10;
 
     /** One key or action. */
     public static final class Entry {
@@ -59,10 +60,11 @@ public final class Keys {
             }
             if (kind == ACTION) {
                 return code == ACTION_FONT_UP || code == ACTION_FONT_DOWN
-                    || code == ACTION_SYMBOLS || code == ACTION_BACK;
+                    || code == ACTION_SYMBOLS || code == ACTION_BACK || code == ACTION_TMUX;
             }
-            // Detaching ends the session on screen; nothing left to press.
-            return !"\u0002d".equals(sequence);
+            // A tmux action (prefix, then a key) changes what is on screen:
+            // close the panel so it can be seen
+            return sequence == null || sequence.length() == 0 || sequence.charAt(0) != '\u0002';
         }
     }
 
@@ -96,41 +98,69 @@ public final class Keys {
 
     /**
      * The quick panel, row by row. The arrows sit where I, J, K and L sit on
-     * the keyboard, so the letters point the way they move.
+     * the keyboard, so the letters point the way they move. There are no fixed
+     * Ctrl+letter cells: "Ctrl+.." (X) and then the letter does any of them.
      */
     public static final Entry[] PANEL = {
         seq("Esc", 'e', "\u001b"),
         seq("Tab", 't', "\t"),
         seq("Shift+Tab", 'a', "\u001b[Z"),
-        seq("Ctrl+C", 'c', "\u0003"),
-        seq("Ctrl+D", 'd', "\u0004"),
+        new Entry("Ctrl+..", 'x', CONTROL, 0, null),
+        action("Symbols", 's', ACTION_SYMBOLS),
 
         key("PgUp", 'p', VT320.VK_PAGE_UP),
         key("\u2191 Up", 'i', VT320.VK_UP),
-        new Entry("Ctrl+..", 'x', CONTROL, 0, null),
-        seq("Ctrl+R", 'r', "\u0012"),
-        seq("Ctrl+L", 'w', "\u000c"),
+        key("End", 'g', VT320.VK_END),
+        action("Font +", 'f', ACTION_FONT_UP),
+        action("Font -", 'v', ACTION_FONT_DOWN),
 
         key("\u2190 Left", 'j', VT320.VK_LEFT),
         key("\u2193 Down", 'k', VT320.VK_DOWN),
         key("\u2192 Right", 'l', VT320.VK_RIGHT),
         seq("\u21b5 Enter", '\r', "\r"),
-        seq("Ctrl+Z", 'z', "\u001a"),
-
-        action("Symbols", 's', ACTION_SYMBOLS),
-        key("PgDn", 'n', VT320.VK_PAGE_DOWN),
-        seq("Detach", 'b', "\u0002d"),
-        action("Font +", 'f', ACTION_FONT_UP),
-        action("Font -", 'v', ACTION_FONT_DOWN),
-
         action("\u25cf Voice", 'm', ACTION_VOICE),
-        key("End", 'g', VT320.VK_END),
+
+        key("PgDn", 'n', VT320.VK_PAGE_DOWN),
+        action("tmux...", 'b', ACTION_TMUX),
         action("Reconnect", 'o', ACTION_RECONNECT),
         action("Disconnect", 'q', ACTION_DISCONNECT),
         action("Close", ' ', ACTION_CLOSE)
     };
 
     /** Everything on a US keyboard that is not a letter or a digit. */
+    public static final int TMUX_COLUMNS = 5;
+
+    /**
+     * Common tmux actions, each sent as the prefix (Ctrl+B) and tmux's own key
+     * for it; the cell's letter is that same key, so what works after Ctrl+B
+     * works here.
+     */
+    public static final Entry[] TMUX = {
+        seq("New win", 'c', "\u0002c"),
+        seq("Next win", 'n', "\u0002n"),
+        seq("Prev win", 'p', "\u0002p"),
+        seq("Windows", 'w', "\u0002w"),
+        seq("Rename win", ',', "\u0002,"),
+
+        seq("Next sess", ')', "\u0002)"),
+        seq("Prev sess", '(', "\u0002("),
+        seq("Sessions", 's', "\u0002s"),
+        seq("New sess", (char) 0, "\u0002:new-session\r"),
+        seq("Detach", 'd', "\u0002d"),
+
+        seq("Split -", '"', "\u0002\""),
+        seq("Split |", '%', "\u0002%"),
+        seq("Next pane", 'o', "\u0002o"),
+        seq("Zoom pane", 'z', "\u0002z"),
+        seq("Kill pane", 'x', "\u0002x"),
+
+        seq("Scroll back", '[', "\u0002["),
+        seq("Rename ses", '$', "\u0002$"),
+        seq("Kill win", '&', "\u0002&"),
+        action("Close", '\r', ACTION_CLOSE),
+        action("Back", ' ', ACTION_BACK)
+    };
+
     public static final String SYMBOLS = "./-_|~`'\":;!?@#$%^&*()[]{}<>=+\\,";
 
     public static final int SYMBOL_COLUMNS = 8;

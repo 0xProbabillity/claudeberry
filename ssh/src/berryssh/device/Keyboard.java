@@ -61,6 +61,53 @@ public final class Keyboard {
         controlPending = !controlPending;
     }
 
+    /**
+     * Arms the sticky Ctrl, as the menu's "Ctrl + next key" does: whatever is
+     * pressed next goes with Ctrl, a letter, an arrow or Page Up alike.
+     */
+    public void armControl() {
+        controlPending = true;
+    }
+
+    /** Disarms the sticky Ctrl; true if it was armed. */
+    public boolean cancelControl() {
+        boolean was = controlPending;
+        controlPending = false;
+        return was;
+    }
+
+    /**
+     * Sends a key with no character of its own (an arrow, Page Up, End...),
+     * with Ctrl if it was armed. VT320 has no Ctrl variants of these, so the
+     * xterm ones are sent here: CSI 1;5 plus the key's final letter.
+     */
+    private void special(int code) {
+        if (controlPending) {
+            controlPending = false;
+            String sequence = controlSequence(code);
+            if (sequence != null) {
+                terminal.sendSequence(sequence);
+                return;
+            }
+        }
+        terminal.keyPressed(code, 0);
+    }
+
+    // xterm's Ctrl+key sequence for a special key, or null to send it plain
+    private static String controlSequence(int code) {
+        switch (code) {
+            case VT320.VK_UP:        return "\u001b[1;5A";
+            case VT320.VK_DOWN:      return "\u001b[1;5B";
+            case VT320.VK_RIGHT:     return "\u001b[1;5C";
+            case VT320.VK_LEFT:      return "\u001b[1;5D";
+            case VT320.VK_HOME:      return "\u001b[1;5H";
+            case VT320.VK_END:       return "\u001b[1;5F";
+            case VT320.VK_PAGE_UP:   return "\u001b[5;5~";
+            case VT320.VK_PAGE_DOWN: return "\u001b[6;5~";
+            default:                 return null;
+        }
+    }
+
     /** Sends Escape on its own, for the key the keyboard does not have. */
     public void sendEscape() {
         terminal.keyTyped(VT320.VK_ESCAPE, (char) ASCII_ESCAPE, 0);
@@ -75,8 +122,7 @@ public final class Keyboard {
     public int perform(Keys.Entry entry) {
         switch (entry.kind) {
             case Keys.KEY:
-                controlPending = false;
-                terminal.keyPressed(entry.code, 0);
+                special(entry.code);
                 return 0;
             case Keys.SEQUENCE:
                 // A single printable character is typed, so an armed Ctrl
@@ -120,6 +166,21 @@ public final class Keyboard {
             return;
         }
 
+        // Enter, Tab, Esc and Backspace go as they are, and use up an armed Ctrl
+        switch (keyCode) {
+            case BLACKBERRY_ESCAPE:
+            case ASCII_CARRIAGE_RETURN:
+            case ASCII_LINE_FEED:
+            case ASCII_BACKSPACE:
+            case ASCII_DELETE:
+            case ASCII_TAB:
+            case ASCII_ESCAPE:
+                controlPending = false;
+                break;
+            default:
+                break;
+        }
+
         if (keyCode == BLACKBERRY_ESCAPE) {
             sendEscape();
             return;
@@ -158,16 +219,16 @@ public final class Keyboard {
         // and anything else with no character of its own.
         switch (gameAction) {
             case Canvas.UP:
-                terminal.keyPressed(VT320.VK_UP, 0);
+                special(VT320.VK_UP);
                 return;
             case Canvas.DOWN:
-                terminal.keyPressed(VT320.VK_DOWN, 0);
+                special(VT320.VK_DOWN);
                 return;
             case Canvas.LEFT:
-                terminal.keyPressed(VT320.VK_LEFT, 0);
+                special(VT320.VK_LEFT);
                 return;
             case Canvas.RIGHT:
-                terminal.keyPressed(VT320.VK_RIGHT, 0);
+                special(VT320.VK_RIGHT);
                 return;
             default:
                 break;
@@ -197,6 +258,36 @@ public final class Keyboard {
      * named keys handled above, and passing one through as a character would
      * send a byte the far end reads as the start of an escape sequence.
      */
+    /**
+     * A key that is typed or has a fixed job (Enter, Tab, Backspace), unlike
+     * the trackpad. Escape codes are not among them: on the 9780 the Back key
+     * goes to the screen's Back command, so -8 and 27 reaching the canvas are
+     * the trackpad click.
+     */
+    public static boolean hasOwnMeaning(int keyCode) {
+        if (keyCode > 0 && isPrintable((char) keyCode)) {
+            return true;
+        }
+        switch (keyCode) {
+            case ASCII_BACKSPACE:
+            case ASCII_TAB:
+            case ASCII_LINE_FEED:
+            case ASCII_CARRIAGE_RETURN:
+            case ASCII_DELETE:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Whether a key is the trackpad click. */
+    public static boolean isClick(int keyCode, int gameAction) {
+        if (hasOwnMeaning(keyCode)) {
+            return false;
+        }
+        return gameAction == Canvas.FIRE || keyCode == BLACKBERRY_ESCAPE || keyCode == ASCII_ESCAPE;
+    }
+
     public static boolean isPrintable(char c) {
         return (c >= 32 && c < 127) || c > 159;
     }

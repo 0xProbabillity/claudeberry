@@ -130,8 +130,19 @@ public final class Settings {
         this.showAddress = showAddress;
     }
 
+    /** Whether the phone has a touch screen; set once at start, before settings load. */
+    private static boolean touchScreen;
+
+    public static void setTouchScreen(boolean touch) {
+        touchScreen = touch;
+    }
+
     public static Settings defaults() {
-        return new Settings(0, 0, 0, -1, 0, true, true, true);
+        // The key bar starts on with a touch screen (9900), where tapping it
+        // is the quickest way to Esc, Ctrl and the arrows. Without one (9780)
+        // it starts hidden: the trackpad's arrows and the quick actions
+        // (click) do its job, and a status strip shows what is active.
+        return new Settings(0, 0, 0, -1, 0, true, touchScreen, true);
     }
 
     public int themeIndex() {

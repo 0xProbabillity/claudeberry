@@ -6,6 +6,9 @@ sit on the keys.
 - [Starting](#starting)
 - [The key bar](#the-key-bar)
 - [The quick panel `⋯`](#the-quick-panel-)
+- [tmux actions](#tmux-actions)
+- [Key shortcuts](#key-shortcuts)
+- [Phones without a touch screen (Bold 9780)](#phones-without-a-touch-screen-bold-9780)
 - [Symbols](#symbols)
 - [Voice](#voice)
 - [Claude Code from the phone](#claude-code-from-the-phone)
@@ -35,13 +38,14 @@ sit on the keys.
 | `Mic` | Voice input: tap to record, tap again to stop ([below](#voice)) |
 | `⋯` | The quick panel |
 
-Turn the bar off in **Settings → Key bar** for one more row of terminal.
+Turn the bar off in **Settings → Key bar** for one more row of terminal. It starts on with a touch screen and off
+without one; with it off, a strip pops up at the bottom only while something is active (recording, transcribing,
+Ctrl armed, scrolled back).
 
 ## The quick panel `⋯`
 
-<img src="images/panel.png" width="480" alt="The quick panel: five rows of five keys, each with its letter in the corner">
-
-Open it with `⋯` on the bar, or **Menu → Quick keys**. Each cell has a letter in its corner: **while the panel is
+Open it with `⋯` on the bar, a trackpad click (by default, see [key shortcuts](#key-shortcuts)), or **Menu → Quick
+actions**. Each cell has a letter in its corner: **while the panel is
 open, pressing that letter on the keyboard does the same as tapping the cell.** The panel stays open, so `K` `K`
 `↵` moves down twice and confirms.
 
@@ -50,18 +54,60 @@ open, pressing that letter on the keyboard does the same as tapping the cell.** 
 | `E` | Esc | | `I` | ↑ Up |
 | `T` | Tab | | `K` | ↓ Down |
 | `A` | **Shift+Tab** (Claude's mode) | | `J` | ← Left |
-| `C` | **Ctrl+C** (stop) | | `L` | → Right |
-| `D` | Ctrl+D (end of input, exit) | | `Enter` | Enter |
-| `R` | Ctrl+R (search history) | | `P` / `N` | Page Up / Page Down |
-| `W` | Ctrl+L (redraw the screen) | | `G` | End |
-| `Z` | Ctrl+Z (suspend) | | `S` | **Symbols** page |
-| `X` | Ctrl + the next key | | `M` | **Voice** |
-| `B` | Detach from tmux (it keeps running) | | `F` / `V` | Font bigger / smaller |
-| `O` | **Reconnect** | | `Q` | Disconnect |
-| `Space` | Close the panel | | | |
+| `X` | **Ctrl + the next key**: `X` `C` is Ctrl+C | | `L` | → Right |
+| `S` | **Symbols** page | | `Enter` | Enter |
+| `B` | **tmux** actions page ([below](#tmux-actions)) | | `P` / `N` | Page Up / Page Down |
+| `M` | **Voice** | | `G` | End |
+| `O` | **Reconnect** | | `F` / `V` | Font bigger / smaller |
+| `Q` | Disconnect | | `Space` | Close the panel |
+
+There are no fixed Ctrl+letter cells: `X` then any letter is that Ctrl key (`X` `C` stop, `X` `R` search history,
+`X` `L` redraw...). Ctrl also reaches the arrows, Page Up/Down and End, as xterm's Ctrl variants.
 
 The trackpad moves the highlight and clicking it presses the cell. **Del** or the **Back** key also close the
 panel.
+
+## tmux actions
+
+**Quick panel → `B`** opens a page of tmux actions. Each cell's letter is the key tmux itself uses after its
+prefix Ctrl+B, so what you know from tmux works here. The panel closes after an action and the status line names
+it, since tmux's own status bar is off.
+
+| Letter | Does | | Letter | Does |
+| --- | --- | --- | --- | --- |
+| `C` | New window | | `)` / `(` | Next / previous session |
+| `N` / `P` | Next / previous window | | `S` | Session list |
+| `W` | Window list | | `$` | Rename session |
+| `,` | Rename window | | `D` | Detach (tmux keeps running) |
+| `"` / `%` | Split horizontally / vertically | | `[` | Scrollback (copy mode) |
+| `O` | Next pane | | `X` | Kill pane |
+| `Z` | Zoom pane | | `&` | Kill window |
+
+**New sess** (no letter: roll to it) starts another session. **Back** or **Space** returns to the quick panel.
+
+## Key shortcuts
+
+**Settings → Key shortcuts** binds keys a terminal does not otherwise use to actions: click a row, then press the
+key. The trackpad click counts as a key; keys that type or move the cursor cannot be bound. **Menu → Clear**
+unbinds one, **Menu → Defaults** restores these:
+
+| Key | Does |
+| --- | --- |
+| Trackpad click | Opens the quick panel (with the panel open, it presses the highlighted cell) |
+| Sym | Ctrl + the next key |
+| Volume + / − | Next / previous tmux session |
+
+The actions include the quick panel, tmux windows and sessions, Esc, Tab, Shift+Tab, Ctrl, the symbols page,
+paging, voice, reconnect and font size. The default key codes are a Bold 9780's; **Menu → Key codes** in a session
+shows what any key sends.
+
+## Phones without a touch screen (Bold 9780)
+
+- The key bar starts hidden and the trackpad sends all four arrows. Turn the bar on in Settings and left/right move
+  along it instead, and a click presses the highlighted key.
+- A click opens the quick panel, which holds everything the bar does and more.
+- **Back** steps out one thing at a time: the symbols or tmux page, the panel, an armed Ctrl, a scrolled-back view,
+  the bar highlight. With nothing left, a second Back within 3 seconds disconnects (tmux keeps running).
 
 ## Symbols
 
@@ -108,10 +154,10 @@ Server setup: [voice.md](voice.md).
 | Switch mode (normal / auto-accept / plan) | **Shift+Tab**: panel → `A` |
 | Open the command menu | `/` at the start of the line (alt+G), then `↑` `↓` `↵` |
 | Go back in your prompt history | `↑` on an empty prompt |
-| Search history | Ctrl+R: panel → `R` |
+| Search history | Ctrl+R: panel → `X`, then `r` |
 | Quit Claude Code | `Ctrl+C` twice, or `/exit` |
-| Leave it working and put the phone away | Just put it away, or panel → `B` (detach). Reconnect later: it is still there |
-| Repaint a garbled screen | Ctrl+L: panel → `W` |
+| Leave it working and put the phone away | Just put it away, or panel → `B` `D` (detach). Reconnect later: it is still there |
+| Repaint a garbled screen | Ctrl+L: panel → `X`, then `l` |
 
 A newline inside a prompt: type `\` and then Enter.
 
@@ -128,14 +174,13 @@ A newline inside a prompt: type `\` and then Enter.
 
 The **BlackBerry key** (the one with the logo) opens the menu.
 
-**In a session**: Quick keys, Ctrl, Font +, Font −, Esc, Page up, Page down, Full screen, Reconnect, Disconnect,
-Quit, Key codes.
+**In a session**: Quick actions, Full screen, Key codes, Disconnect. Everything else is in the quick panel.
 
 **On the home screen**: Connect, New, Edit, Delete, **Settings**, **About**, Quit.
 
 - **Disconnect** closes the connection and returns to the list. tmux, and Claude in it, keep running on the
   server.
-- **Quit** leaves the app. Same as above: the server side keeps running.
+- **Quit** (on the home screen) leaves the app. Same as above: the server side keeps running.
 - To really end the session on the server, type `exit` in each tmux window (or Ctrl+D in an empty shell).
 
 ## Settings
@@ -173,6 +218,6 @@ on the bar, then `b`, then the key.
 | --- | --- |
 | Ctrl+B `c` | New window (a second shell next to Claude) |
 | Ctrl+B `n` / `p` | Next / previous window |
-| Ctrl+B `d` | Detach (panel → `B` does this in one tap) |
+| Ctrl+B `d` | Detach (panel → `B` `D` does the same) |
 | Ctrl+B `[` | Scroll back; `q` to leave |
 | `tmux ls` | List sessions |

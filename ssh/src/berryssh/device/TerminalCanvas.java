@@ -91,6 +91,16 @@ public final class TerminalCanvas extends Canvas {
     private boolean keyBar = true;
     private int pressedKey = -1;
     private int pressedPanel = -1;
+
+    /**
+     * The key bar key the trackpad is on, or -1 for none. Rolling left or right
+     * moves it and a click presses that key, for phones with no touch screen;
+     * rolling up or down still sends the arrow keys.
+     */
+    private int barFocus = -1;
+
+    /** Hardware keys bound to actions in Settings > Key shortcuts. */
+    private Shortcuts shortcuts;
     private int dragY = -1;
     private boolean dragged;
     private Listener listener;
@@ -101,6 +111,8 @@ public final class TerminalCanvas extends Canvas {
      */
     private Keys.Entry[] panel;
     private int panelColumns;
+    /** Whether the keyboard types on this page (symbols) rather than pressing cells. */
+    private boolean panelTypes;
     private int panelFocus;
     private Image[] outgoing = new Image[0];
     private int slideRows;
@@ -191,10 +203,8 @@ public final class TerminalCanvas extends Canvas {
         int width = getWidth();
         int height = getHeight();
         repaint(0, 0, width, font.cellHeight());
-        int bar = barHeight();
-        if (bar > 0) {
-            repaint(0, height - bar, width, bar);
-        }
+        int bar = keyBar ? barHeight() : popupHeight();
+        repaint(0, height - bar, width, bar);
     }
 
     /** Whole seconds since the current voice state began. */
@@ -218,6 +228,21 @@ public final class TerminalCanvas extends Canvas {
         invalidate();
     }
 
+    public void setShortcuts(Shortcuts shortcuts) {
+        this.shortcuts = shortcuts;
+    }
+
+    // The action a key is a shortcut for, or null
+    private Keys.Entry shortcut(int keyCode) {
+        return shortcuts == null ? null : shortcuts.entryFor(keyCode);
+    }
+
+    /** Runs a shortcut; tmux ones say what they did, as tmux's status bar is off. */
+    private void runShortcut(Keys.Entry entry) {
+        toLive();
+        activate(entry);
+    }
+
     public void setListener(Listener listener) {
         this.listener = listener;
     }
@@ -230,7 +255,8 @@ public final class TerminalCanvas extends Canvas {
     public void togglePanel() {
         if (panel == null) {
             showPage(Keys.PANEL, Keys.PANEL_COLUMNS);
-        } else {
+        }
+        else {
             closePanel();
         }
     }
@@ -238,6 +264,7 @@ public final class TerminalCanvas extends Canvas {
     private void showPage(Keys.Entry[] page, int columns) {
         panel = page;
         panelColumns = columns;
+        panelTypes = page != Keys.PANEL && page != Keys.TMUX;
         panelFocus = 0;
         repaint();
     }
@@ -253,6 +280,9 @@ public final class TerminalCanvas extends Canvas {
             switch (entry.code) {
                 case Keys.ACTION_SYMBOLS:
                     showPage(Keys.symbols(), Keys.SYMBOL_COLUMNS);
+                    return;
+                case Keys.ACTION_TMUX:
+                    showPage(Keys.TMUX, Keys.TMUX_COLUMNS);
                     return;
                 case Keys.ACTION_BACK:
                     showPage(Keys.PANEL, Keys.PANEL_COLUMNS);
@@ -282,7 +312,86 @@ public final class TerminalCanvas extends Canvas {
         if (!entry.keepsPanelOpen()) {
             closePanel();
         }
+        if (entry.kind == Keys.SEQUENCE && entry.sequence.charAt(0) == '\u0002') {
+            // tmux's status bar is off, so say what was done
+            flash(entry.label, 1500);
+        }
         repaint();
+    }
+
+    /**
+     * The Back key, one step at a time: the symbols page goes back to the
+     * panel, the panel closes, an armed Ctrl is cancelled, a scrolled-back
+     * view returns to the present, and the key bar highlight goes away.
+     *
+     * @return false when there was nothing left to back out of
+     */
+    public boolean back() {
+        if (panel != null) {
+            if (panel != Keys.PANEL) {
+                showPage(Keys.PANEL, Keys.PANEL_COLUMNS);
+            }
+            else {
+                closePanel();
+            }
+            return true;
+        }
+        if (keyboard != null && keyboard.cancelControl()) {
+            repaint();
+            return true;
+        }
+        if (scrollOffset != 0) {
+            toLive();
+            return true;
+        }
+        if (barFocus >= 0) {
+            barFocus = -1;
+            repaint();
+            return true;
+        }
+        return false;
+    }
+
+    /** Presses a key bar key, as a tap on it does. */
+    private void pressBarKey(int key) {
+        Keys.Entry entry = Keys.BAR[key];
+        if (entry.kind == Keys.ACTION) {
+            activate(entry);
+            return;
+        }
+        if (keyboard != null) {
+            toLive();
+            int action = keyboard.perform(entry);
+            if (action != 0 && listener != null) {
+                listener.action(action);
+            }
+        }
+        repaint();
+    }
+
+    /**
+     * The trackpad outside the panel: left and right move along the key bar,
+     * a click presses the highlighted key. False when it is not for the bar.
+     */
+    private boolean barKey(int keyCode, int action) {
+        // With a touch screen the bar is tapped, so the trackpad keeps all four arrows
+        if (!keyBar || hasPointerEvents()) {
+            return false;
+        }
+
+        int n = Keys.BAR.length;
+        switch (action) {
+            case Canvas.LEFT:
+                barFocus = barFocus < 0 ? n - 1 : Math.max(0, barFocus - 1);
+                repaint();
+                return true;
+            case Canvas.RIGHT:
+                barFocus = barFocus < 0 ? 0 : Math.min(n - 1, barFocus + 1);
+                repaint();
+                return true;
+            default:
+                return false;
+        }
     }
 
     private int panelRows() {
@@ -359,7 +468,10 @@ public final class TerminalCanvas extends Canvas {
         if (hotkey == ' ') {
             return "spc";
         }
-        return String.valueOf((char) (hotkey - 'a' + 'A'));
+        if (hotkey >= 'a' && hotkey <= 'z') {
+            return String.valueOf((char) (hotkey - 'a' + 'A'));
+        }
+        return String.valueOf(hotkey);
     }
 
     /**
@@ -367,16 +479,21 @@ public final class TerminalCanvas extends Canvas {
      * moves between cells and clicks one, and Backspace or Escape leaves.
      */
     private void panelKey(int keyCode, int action) {
-        boolean symbols = panel != Keys.PANEL;
-        if (keyCode == 8 || keyCode == 127 || keyCode == -8) {
-            if (symbols) {
+        boolean subPage = panel != Keys.PANEL;
+        if (Keyboard.isClick(keyCode, action)) {
+            activate(panel[panelFocus]);
+            return;
+        }
+        if (keyCode == 8 || keyCode == 127) {
+            if (subPage) {
                 showPage(Keys.PANEL, Keys.PANEL_COLUMNS);
-            } else {
+            }
+            else {
                 closePanel();
             }
             return;
         }
-        if (keyCode > 0 && keyCode != ' ' && symbols && Keyboard.isPrintable((char) keyCode)) {
+        if (keyCode > 0 && keyCode != ' ' && panelTypes && Keyboard.isPrintable((char) keyCode)) {
             // On the symbols page the keyboard still types, Alt symbols included.
             if (keyboard != null) {
                 keyboard.keyPressed(keyCode, 0);
@@ -571,6 +688,27 @@ public final class TerminalCanvas extends Canvas {
         repaint();
     }
 
+    /** A message shown in place of the status for a while. */
+    private String flashText;
+    private long flashUntil;
+
+    public void flash(String message, int milliseconds) {
+        flashText = message;
+        flashUntil = System.currentTimeMillis() + milliseconds;
+        repaint();
+        // Repaint once it has expired, so the status comes back by itself
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Thread.sleep(flashUntil - System.currentTimeMillis() + 50);
+                } catch (InterruptedException e) {
+                    // repaint anyway
+                }
+                repaint();
+            }
+        }).start();
+    }
+
     protected void paint(Graphics g) {
         int width = getWidth();
         int height = getHeight();
@@ -622,8 +760,11 @@ public final class TerminalCanvas extends Canvas {
         // The status line sits on top, as tmux's does in the picture this
         // look is taken from.
         String line = showKeyCodes ? lastKey : status;
+        if (flashText != null && System.currentTimeMillis() < flashUntil) {
+            line = flashText;
+        }
         if (keyboard != null && keyboard.controlPending()) {
-            line = "^ " + line;
+            line = "Ctrl + next key: " + line;
         }
         if (scrollOffset > 0) {
             line = "-" + scrollOffset + " " + line;
@@ -657,6 +798,9 @@ public final class TerminalCanvas extends Canvas {
         if (keyBar) {
             drawKeyBar(g, width, height);
         }
+        else {
+            drawStatusPopup(g, width, height);
+        }
 
         if (sliding) {
             repaint();
@@ -673,7 +817,7 @@ public final class TerminalCanvas extends Canvas {
             int x0 = i * width / n;
             int x1 = (i + 1) * width / n;
             boolean mic = Keys.BAR[i].code == Keys.ACTION_VOICE && Keys.BAR[i].kind == Keys.ACTION;
-            boolean lit = i == pressedKey
+            boolean lit = i == pressedKey || i == barFocus
                 || (Keys.BAR[i].kind == Keys.CONTROL && keyboard != null && keyboard.controlPending())
                 || (Keys.BAR[i].code == Keys.ACTION_PANEL && Keys.BAR[i].kind == Keys.ACTION
                     && panel != null)
@@ -714,6 +858,78 @@ public final class TerminalCanvas extends Canvas {
             int x = (int) (t < 800 ? travel * t / 800 : travel * (1600 - t) / 800);
             g.setColor(theme.colour(13));
             g.fillRect(x, top, stripe, 3);
+        }
+    }
+
+    /** The status strip's height: the key bar's, had it been on. */
+    private int popupHeight() {
+        int h = font.cellHeight() + 14;
+        return h < 32 ? 32 : h;
+    }
+
+    /**
+     * With the key bar hidden: a strip over the bottom of the terminal that
+     * shows only while something is on (recording, transcribing, Ctrl armed,
+     * scrolled back), with no keys to press. Drawn over the text rather than
+     * shrinking the terminal, so tmux is not resized each time it appears.
+     */
+    private void drawStatusPopup(Graphics g, int width, int height) {
+        String[] labels = new String[4];
+        int[] colours = new int[4];
+        int n = 0;
+        int accent = theme.colour(13);
+        if (recording) {
+            labels[n] = "\u25cf Recording " + voiceSeconds() + "s";
+            colours[n++] = 0xd04040;
+        }
+        if (transcribing) {
+            labels[n] = spinnerFrame() + " Transcribing " + voiceSeconds() + "s";
+            colours[n++] = accent;
+        }
+        if (keyboard != null && keyboard.controlPending()) {
+            labels[n] = "Ctrl + next key";
+            colours[n++] = accent;
+        }
+        if (scrollOffset > 0) {
+            labels[n] = "Scrolled back " + scrollOffset;
+            colours[n++] = theme.dim(theme.statusText());
+        }
+        if (n == 0) {
+            return;
+        }
+
+        int bar = popupHeight();
+        int top = height - bar;
+        g.setColor(theme.statusBar());
+        g.fillRect(0, top, width, bar);
+        g.setColor(theme.dim(theme.statusText()));
+        g.drawLine(0, top, width, top);
+
+        // One filled chip per state, left to right
+        int pad = font.cellWidth();
+        int x = 4;
+        int y = top + (bar - font.cellHeight()) / 2;
+        for (int i = 0; i < n; i++) {
+            int w = labels[i].length() * font.cellWidth() + 2 * pad;
+            if (x + w > width) {
+                break;
+            }
+            g.setColor(colours[i]);
+            g.fillRect(x, top + 4, w, bar - 8);
+            font.setColours(theme.background(), colours[i]);
+            for (int c = 0; c < labels[i].length(); c++) {
+                font.drawChar(g, labels[i].charAt(c), x + pad + c * font.cellWidth(), y);
+            }
+            x += w + 4;
+        }
+        if (transcribing) {
+            // The same sweeping stripe as on the key bar: the server is working
+            int stripe = width / 3;
+            long t = System.currentTimeMillis() % 1600;
+            int travel = width - stripe;
+            int sx = (int) (t < 800 ? travel * t / 800 : travel * (1600 - t) / 800);
+            g.setColor(accent);
+            g.fillRect(sx, top, stripe, 3);
         }
     }
 
@@ -799,18 +1015,8 @@ public final class TerminalCanvas extends Canvas {
         }
         int key = pressedKey;
         pressedKey = -1;
-        if (key >= 0 && keyAt(x, y) == key && Keys.BAR[key].kind == Keys.ACTION) {
-            activate(Keys.BAR[key]);
-        } else if (key >= 0 && keyAt(x, y) == key) {
-            if (keyboard != null) {
-                toLive();
-                int action = keyboard.perform(Keys.BAR[key]);
-                if (action != 0 && listener != null) {
-                    listener.action(action);
-                }
-            } else if (Keys.BAR[key].kind == Keys.ACTION && listener != null) {
-                listener.action(Keys.BAR[key].code);
-            }
+        if (key >= 0 && keyAt(x, y) == key) {
+            pressBarKey(key);
         } else if (dragY >= 0 && !dragged) {
             // A tap on the text is a click for a program that asked for the
             // mouse -- OpenCode's tabs, say -- and otherwise brings a
@@ -1018,7 +1224,20 @@ public final class TerminalCanvas extends Canvas {
      * key should scroll rather than move once.
      */
     protected void keyRepeated(int keyCode) {
+        // A shortcut or click runs once per press, however long the key is held
+        if (shortcut(keyCode) != null || Keyboard.isClick(keyCode, gameAction(keyCode))) {
+            return;
+        }
         deliver(keyCode);
+    }
+
+    // The game action for a key, or 0 for one MIDP does not recognise
+    private int gameAction(int keyCode) {
+        try {
+            return getGameAction(keyCode);
+        } catch (IllegalArgumentException e) {
+            return 0;
+        }
     }
 
     private void deliver(int keyCode) {
@@ -1037,9 +1256,37 @@ public final class TerminalCanvas extends Canvas {
         lastKey = "key " + keyCode + " action " + action
             + " grid " + columns() + "x" + rows();
 
+        boolean click = Keyboard.isClick(keyCode, action);
         if (panel != null) {
+            // With the panel open the click presses a cell; other shortcuts
+            // (Sym, volume) still work
+            Keys.Entry bound = click ? null : shortcut(keyCode);
+            if (bound != null && action == 0) {
+                runShortcut(bound);
+                return;
+            }
             panelKey(keyCode, action);
             repaint();
+            return;
+        }
+        // A highlighted key bar key takes the click
+        if (click && keyBar && barFocus >= 0) {
+            pressBarKey(barFocus);
+            return;
+        }
+        // Key shortcuts (Settings): by default the click opens the panel, Sym
+        // is Ctrl + next key and the volume keys switch tmux sessions
+        Keys.Entry bound = shortcut(click ? Shortcuts.CLICK : keyCode);
+        if (bound != null && (click || action == 0)) {
+            runShortcut(bound);
+            return;
+        }
+        if (click) {
+            return; // unbound: a stray Esc here would interrupt Claude Code
+        }
+        // With the key bar on, left and right move along it; up and down,
+        // and both with the bar off, are arrow keys
+        if (!Keyboard.hasOwnMeaning(keyCode) && barKey(keyCode, action)) {
             return;
         }
         if (keyboard != null) {
