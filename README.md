@@ -115,18 +115,19 @@ the terminal; Enter is left to you.
 
 ## Requirements
 
-- **A BlackBerry on OS 7 or 7.1, ideally with a keyboard.** ClaudeBerry is a plain Java ME MIDlet, so it runs
+- **A BlackBerry on OS 7 or 7.1 (or the Bold 9780 on OS 6), ideally with a keyboard.** ClaudeBerry is a plain Java ME MIDlet, so it runs
   wherever BlackBerry OS runs Java; how well depends on the screen, the keyboard and the processor.
 
   | Phones | Screen | How it goes |
   | --- | --- | --- |
   | **Bold 9900 / 9930**, Porsche Design P'9981, Torch 9810 | 640×480, keyboard | The target: 80 columns at the default size. Developed and used daily on a 9900 (OS 7.1) |
   | **Bold 9790**, Curve 9360 / 9370, Curve 9620 / 9720 | 480×360, keyboard | Should work: about 60 columns, or 80 with the smallest font. berryssh was confirmed on a 9790 |
+  | **Bold 9780** (OS 6) | 480×360, keyboard, no touch screen | Confirmed working. With no touch screen the key bar starts hidden: the trackpad sends arrows, a click opens the quick panel, and spare keys (Sym, volume) are [shortcuts](docs/cheatsheet.md#key-shortcuts) |
   | Curve 9220 / 9310 / 9315 / 9320 | 320×240, keyboard | Should run, but cramped and slow to connect |
   | Torch 9850 / 9860, Curve 9380 | Touch only | Should run; the key bar and quick panel help, the on-screen keyboard does not |
-  | OS 5 and 6: Bold 9700 / 9780, Torch 9800, Curve 8520 / 9300 | various | Untested. Same Java platform, but a slower processor makes the key exchange take much longer |
+  | Other OS 5 and 6: Bold 9700, Torch 9800, Curve 8520 / 9300 | various | Untested. Same Java platform, but a slower processor makes the key exchange take much longer |
 
-  Only the 9900 and 9790 are confirmed; reports from other models are welcome. **BlackBerry 10** (Q10, Q5, Z10,
+  Only the 9900, 9790 and 9780 are confirmed; reports from other models are welcome. **BlackBerry 10** (Q10, Q5, Z10,
   Passport, Classic) has no Java ME and cannot run it, nor can the Android BlackBerrys (Priv, KEYone, KEY2): use a
   native terminal there.
 - **A network the phone can use**: Wi-Fi, or mobile data with the APN set
